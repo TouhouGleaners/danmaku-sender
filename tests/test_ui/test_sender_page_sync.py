@@ -51,26 +51,26 @@ class TestRowSync:
     def test_progress_update_swaps_row_value(self, page):
         """进度变更后，表格行内持有的应为更新后的 Task 实例。"""
         task_id = _enqueue(page)
-        row = page._queue_model.get_row_by_id(task_id)
-        before = page._queue_model.get_task_at(row)
+        row = page._queue_panel.model.get_row_by_id(task_id)
+        before = page._queue_panel.model.get_task_at(row)
         assert before is not None
 
         page.state.workspace.queue_state.update_task_progress(task_id, 3, 10)
 
-        after = page._queue_model.get_task_at(row)
+        after = page._queue_panel.model.get_task_at(row)
         assert after is not None
         assert after is not before, "行里必须是换过的新实例"
         assert after.cursor == 3
 
     def test_status_update_swaps_row_value(self, page):
         task_id = _enqueue(page)
-        row = page._queue_model.get_row_by_id(task_id)
-        before = page._queue_model.get_task_at(row)
+        row = page._queue_panel.model.get_row_by_id(task_id)
+        before = page._queue_panel.model.get_task_at(row)
         assert before is not None
 
         page.state.workspace.queue_state.update_task_status(task_id, TaskStatus.RUNNING)
 
-        after = page._queue_model.get_task_at(row)
+        after = page._queue_panel.model.get_task_at(row)
         assert after is not None
         assert after is not before, "行里必须是换过的新实例"
         assert after.status is TaskStatus.RUNNING
@@ -78,10 +78,10 @@ class TestRowSync:
     def test_data_update_swaps_row_value(self, page):
         """编辑不改顺序时行里也要换新值（弹幕数等随之刷新）"""
         task_id = _enqueue(page)
-        row = page._queue_model.get_row_by_id(task_id)
+        row = page._queue_panel.model.get_row_by_id(task_id)
 
         page.sender_controller.assign_danmakus(task_id, [Danmaku(msg="x", progress=0)])
 
-        after = page._queue_model.get_task_at(row)
+        after = page._queue_panel.model.get_task_at(row)
         assert after is not None
         assert after.total == 1
