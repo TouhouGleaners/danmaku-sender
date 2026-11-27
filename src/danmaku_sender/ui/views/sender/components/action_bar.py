@@ -87,7 +87,7 @@ class SenderActionBar(QWidget):
 
     def update_progress(
         self,
-        current_idx: int,
+        current_task: int,
         total_tasks: int,
         eta: float,
         done_dm: int,
@@ -98,7 +98,7 @@ class SenderActionBar(QWidget):
         if total_dm > 0:
             self.progress_bar.setValue(pct)
 
-        base = f"[队列 {current_idx}/{total_tasks}] [弹幕 {done_dm}/{total_dm}] {pct}%"
+        base = f"[队列 {current_task}/{total_tasks}] [弹幕 {done_dm}/{total_dm}] {pct}%"
         if eta > 0:
             duration = format_duration(eta)
             finish_time = QDateTime.currentDateTime().addSecs(int(eta)).toString("HH:mm:ss")

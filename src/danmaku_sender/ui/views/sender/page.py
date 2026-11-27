@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Signal, Slot
@@ -48,6 +49,20 @@ class TaskUnsent:
     records: list[UnsentDanmakusRecord]
 
 
+@dataclass
+class QueueProgress:
+    """队列级进度快照。
+
+    控制器先发队列进度、QueueState 后发任务进度，底部进度条要等后者
+    落到状态树后再绘制，故先把前者缓存一份。
+    """
+
+    current_task: int = 0
+    total_tasks: int = 0
+    total_danmakus: int = 0
+    eta: float = 0.0
+
+
 class SenderPage(QWidget):
     progressUpdated = Signal(int, int, float)
     sendStarted = Signal()      # 启动成功
@@ -75,10 +90,7 @@ class SenderPage(QWidget):
         self.logger = logging.getLogger(__name__)
         self.sender_controller = SenderController(state, settings, history_manager, queue_store, self)
 
-        self._queue_total = 0
-        self._queue_current = 0
-        self._queue_total_dm: int = 0
-        self._queue_eta: float = 0.0
+        self._queue_progress = QueueProgress()
 
         self._unsent_by_task: dict[str, TaskUnsent] = {}  # 本轮队列各任务的未发送成功弹幕（key = task_id）
 
@@ -359,13 +371,15 @@ class SenderPage(QWidget):
 
     def _write_unsent(self, jobs: list[tuple[Path, TaskUnsent]]) -> None:
         for path, unsent in jobs:
-            count = len(unsent.records)
             self.sender_controller.export_unsent_xml(
                 unsent.records,
                 path,
-                lambda _=None, p=path, n=count: self.logger.info(f"已导出 {n} 条到 {p}"),
-                lambda err, p=path: self._on_export_failed(p, err),
+                partial(self._on_exported, path, len(unsent.records)),
+                partial(self._on_export_failed, path),
             )
+
+    def _on_exported(self, path: Path, count: int, _result: object = None) -> None:
+        self.logger.info(f"已导出 {count} 条到 {path}")
 
     def _on_export_failed(self, path: Path, error: str) -> None:
         self.logger.error(f"导出失败 {path}: {error}")
@@ -397,7 +411,7 @@ class SenderPage(QWidget):
 
         self._unsent_by_task.clear()
         self._queue_panel.set_export_unsent_enabled(False)
-        self._queue_total_dm = self.state.workspace.queue_state.sendable_danmaku_count
+        self._queue_progress.total_danmakus = self.state.workspace.queue_state.sendable_danmaku_count
         self.sender_controller.start_queue()
 
     @Slot()
@@ -596,18 +610,19 @@ class SenderPage(QWidget):
 
     @Slot(int, int, float)
     def _on_queue_progress(self, current_idx: int, total: int, eta: float) -> None:
-        self._queue_total = total
-        self._queue_current = current_idx + 1
-        self._queue_eta = eta
+        self._queue_progress.current_task = current_idx + 1
+        self._queue_progress.total_tasks = total
+        self._queue_progress.eta = eta
 
     def _update_bottom_bar(self) -> None:
         """更新底部进度条（队列级 + 弹幕总数 + ETA）"""
+        progress = self._queue_progress
         self._action_bar.update_progress(
-            current_idx=self._queue_current,
-            total_tasks=self._queue_total,
-            eta=self._queue_eta,
+            current_task=progress.current_task,
+            total_tasks=progress.total_tasks,
+            eta=progress.eta,
             done_dm=self.state.workspace.queue_state.processed_danmaku_count,
-            total_dm=self._queue_total_dm,
+            total_dm=progress.total_danmakus,
         )
 
     def _send_queue_notification(self) -> None:
