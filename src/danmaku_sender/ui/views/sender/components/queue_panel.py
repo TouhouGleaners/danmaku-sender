@@ -3,14 +3,8 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QModelIndex, QPoint, Qt, Signal, Slot
-from PySide6.QtGui import (
-    QDragEnterEvent,
-    QDragMoveEvent,
-    QDropEvent,
-    QKeySequence,
-    QShortcut,
-)
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QPoint, Qt, Signal, Slot
+from PySide6.QtGui import QDropEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QGroupBox,
@@ -33,7 +27,26 @@ from .queue_table import ProgressBarDelegate, QueueTableModel, QueueTableView
 
 
 class QueuePanel(QGroupBox):
-    """发送队列面板：管理任务表格交互、拖放与工具栏操作。"""
+    """发送队列面板：管理任务表格交互、拖放导入、右键菜单及工具栏操作。
+
+    Attributes:
+        model (QueueTableModel): 队列表格数据模型。
+        addRequested (Signal): 请求新建任务。
+        deleteTasksRequested (Signal): 请求批量删除任务，信号参数为待删任务标识列表。
+        resetQueueRequested (Signal): 请求重置队列。
+        clearAllRequested (Signal): 请求清空队列。
+        exportAllUnsentRequested (Signal): 请求导出全部任务的未发送弹幕。
+        taskDetailRequested (Signal): 请求查看或编辑任务详情，信号参数为选中的 ``Task``。
+        editDanmakusRequested (Signal): 请求编辑任务弹幕，信号参数为选中的 ``Task``。
+        moveTaskRequested (Signal): 请求上下移动任务，信号参数为 ``(task_id, RelativePosition)``。
+        insertTaskRequested (Signal): 请求在参考任务旁插入新任务，信号参数为 ``(task_id, RelativePosition)``。
+        resetProgressRequested (Signal): 请求清零任务续传游标，信号参数为任务标识。
+        exportSingleUnsentRequested (Signal): 请求导出单个任务的未发送弹幕，信号参数为任务标识。
+        removeTaskRequested (Signal): 请求移除单个任务，信号参数为任务标识。
+        reorderRequested (Signal): 请求按新顺序重排队列，信号参数为任务标识列表。
+        filesDroppedOnRow (Signal): 外部 XML 文件拖放至可编辑任务行，信号参数为 ``(row, Task, list[Path])``。
+        filesDroppedOnEmpty (Signal): 外部 XML 文件拖放至空白区或表头，信号参数为文件路径列表。
+    """
 
     addRequested = Signal()
     deleteTasksRequested = Signal(list)
@@ -57,6 +70,13 @@ class QueuePanel(QGroupBox):
         has_unsent: Callable[[str], bool],
         parent: QWidget | None = None,
     ) -> None:
+        """初始化发送队列面板。
+
+        Args:
+            is_active (Callable[[], bool]): 查询队列是否处于活动发送状态的回调，用于禁用编辑与拖放。
+            has_unsent (Callable[[str], bool]): 按任务标识判断是否存在待导出未发送弹幕的回调。
+            parent (QWidget | None): 父控件。
+        """
         super().__init__("发送队列", parent)
         self._is_active = is_active
         self._has_unsent = has_unsent
@@ -86,6 +106,7 @@ class QueuePanel(QGroupBox):
         )
 
     def _setup_table(self) -> None:
+        """初始化队列表格的列宽策略、代理、拖拽与事件监听。"""
         table = self._table
         table.setModel(self.model)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -126,7 +147,11 @@ class QueuePanel(QGroupBox):
         QShortcut(QKeySequence.StandardKey.Delete, table, self._emit_delete_selected)
 
     def _create_toolbar(self) -> QHBoxLayout:
-        """队列工具栏：主操作新建靠左，维护操作靠右。"""
+        """构建队列工具栏：新建按钮居左，维护操作按钮居右。
+
+        Returns:
+            QHBoxLayout: 工具栏水平布局。
+        """
         toolbar = QHBoxLayout()
 
         self._btn_add = self._make_tool_button("新建任务", SvgIcon.NOTE_ADD, primary=True)
@@ -152,7 +177,17 @@ class QueuePanel(QGroupBox):
         return toolbar
 
     @staticmethod
-    def _make_tool_button(text: str, icon, *, primary: bool = False) -> QToolButton:
+    def _make_tool_button(text: str, icon: QIcon, *, primary: bool = False) -> QToolButton:
+        """创建工具栏按钮。
+
+        Args:
+            text (str): 按钮文本。
+            icon (QIcon): 按钮图标。
+            primary (bool): 是否作为主操作样式展示。
+
+        Returns:
+            QToolButton: 配置完成的工具按钮。
+        """
         btn = QToolButton()
         btn.setIcon(icon)
         btn.setText(text)
@@ -164,15 +199,27 @@ class QueuePanel(QGroupBox):
         return btn
 
     def set_tasks(self, tasks: list[Task]) -> None:
-        """将队列任务同步进表格模型。"""
+        """将队列任务列表同步至表格模型。
+
+        Args:
+            tasks (list[Task]): 待展示的任务列表。
+        """
         self.model.set_tasks(tasks)
 
     def update_task(self, task: Task) -> None:
-        """替换表格行内的不可变 Task 引用并刷新。"""
+        """替换表格行内持有的不可变 Task 引用并触发刷新。
+
+        Args:
+            task (Task): 更新后的任务实例。
+        """
         self.model.update_task(task)
 
     def set_running(self, running: bool) -> None:
-        """运行中禁用维护按钮并通知表格模型。"""
+        """按运行状态切换维护按钮可用性并同步表格模型。
+
+        Args:
+            running (bool): 队列是否正在运行。
+        """
         self._btn_add.setEnabled(not running)
         self._btn_delete.setEnabled(not running)
         self._btn_reset_queue.setEnabled(not running)
@@ -180,11 +227,16 @@ class QueuePanel(QGroupBox):
         self.model.queue_running = running
 
     def set_export_unsent_enabled(self, enabled: bool) -> None:
-        """控制「导出未发送」工具栏按钮可用状态。"""
+        """设置“导出未发送”工具栏按钮的可用状态。
+
+        Args:
+            enabled (bool): 是否启用导出入口。
+        """
         self._btn_export_unsent.setEnabled(enabled)
 
     @Slot()
     def _emit_delete_selected(self) -> None:
+        """收集当前选中的任务标识并发出批量删除请求。"""
         if self._is_active():
             return
         rows = sorted({i.row() for i in self._table.selectedIndexes()}, reverse=True)
@@ -198,12 +250,22 @@ class QueuePanel(QGroupBox):
 
     @Slot(QModelIndex)
     def _on_queue_double_clicked(self, index: QModelIndex) -> None:
+        """双击任务行时发出查看详情请求。
+
+        Args:
+            index (QModelIndex): 被双击的单元格索引。
+        """
         task = self.model.get_task_at(index.row())
         if task is not None:
             self.taskDetailRequested.emit(task)
 
     @Slot(QPoint)
     def _on_queue_context_menu(self, pos: QPoint) -> None:
+        """在指定位置弹出任务行右键菜单。
+
+        Args:
+            pos (QPoint): 表格坐标系下的右键点击位置。
+        """
         index = self._table.indexAt(pos)
         if not index.isValid():
             return
@@ -267,42 +329,68 @@ class QueuePanel(QGroupBox):
 
         menu.exec(self._table.mapToGlobal(pos))
 
-    def eventFilter(self, obj, event: QDragEnterEvent | QDragMoveEvent | QDropEvent) -> bool:
-        """处理拖放到队列表格上的外部 XML 文件。"""
-        if obj is not self._table and obj is not self._table.viewport():
-            return super().eventFilter(obj, event)
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """拦截拖放到队列表格及其可视区上的外部 XML 文件事件。
+
+        Args:
+            watched (QObject): 被监听的控件对象。
+            event (QEvent): 到达的事件。
+
+        Returns:
+            bool: 事件已消费返回 True，否则交由父类处理。
+        """
+        if not isinstance(watched, QWidget):
+            return super().eventFilter(watched, event)
+
+        if watched is not self._table and watched is not self._table.viewport():
+            return super().eventFilter(watched, event)
+
+        if event.type() == QEvent.Type.DragLeave:
+            self._drop_overlay.hide()
+            return False
+
+        if not isinstance(event, QDropEvent):
+            return super().eventFilter(watched, event)
 
         match event.type():
             case QEvent.Type.DragEnter:
                 return self._on_table_drag_enter(event)
             case QEvent.Type.DragMove:
-                return self._on_table_drag_move(obj, event)
-            case QEvent.Type.DragLeave:
-                self._drop_overlay.hide()
-                return False
+                return self._on_table_drag_move(watched, event)
             case QEvent.Type.Drop:
                 self._drop_overlay.hide()
-                return self._on_table_drop(obj, event)
+                return self._on_table_drop(watched, event)
 
-        return super().eventFilter(obj, event)
+        return super().eventFilter(watched, event)
 
     def _drop_viewport_pos(
         self,
         receiver: QWidget,
-        event: QDragEnterEvent | QDragMoveEvent | QDropEvent,
+        event: QDropEvent,
     ) -> QPoint:
-        """把拖拽事件坐标换算到表格可视区坐标。
+        """将拖拽事件坐标换算为表格可视区局部坐标。
 
-        拖拽事件的 position() 是相对接收者的（表格或其可视区），
-        由 setDragDropMode(InternalMove) 决定落在哪个对象上，故按接收者映射。
+        拖拽事件的 position() 相对于事件接收者（表格或其可视区），
+        落点由 InternalMove 模式决定，故按接收者映射到可视区。
+
+        Args:
+            receiver (QWidget): 接收该事件的控件。
+            event (QDropEvent): 拖放或拖动事件。
+
+        Returns:
+            QPoint: 表格可视区坐标系下的位置。
         """
         return self._table.viewport().mapFrom(receiver, event.position().toPoint())
 
-    def _drop_hit_task(self, receiver: QWidget, event) -> tuple[int, Task] | None:
-        """命中行上的任务，返回 (行号, 任务)；空白处或表头返回 None。
+    def _drop_hit_task(self, receiver: QWidget, event: QDropEvent) -> tuple[int, Task] | None:
+        """命中指针下的任务行；空白区或表头返回 None。
 
-        表头是「新建」的指定落点：行把可视区填满时没有空白可用，
-        表头自己不开 acceptDrops，事件由表格代收，坐标落在可视区之外故命中不到行。
+        Args:
+            receiver (QWidget): 接收该事件的控件。
+            event (QDropEvent): 拖放或拖动事件。
+
+        Returns:
+            tuple[int, Task] | None: 命中时返回 ``(行号, 任务实例)``，否则返回 None。
         """
         index = self._table.indexAt(self._drop_viewport_pos(receiver, event))
         if not index.isValid():
@@ -312,7 +400,15 @@ class QueuePanel(QGroupBox):
             return index.row(), task
         return None
 
-    def _on_table_drag_enter(self, event: QDragEnterEvent | QDragMoveEvent | QDropEvent) -> bool:
+    def _on_table_drag_enter(self, event: QDropEvent) -> bool:
+        """处理外部文件拖入表格事件。
+
+        Args:
+            event (QDropEvent): 拖入事件。
+
+        Returns:
+            bool: 接受拖入返回 True，否则返回 False。
+        """
         if self._is_active():
             return False
 
@@ -322,11 +418,16 @@ class QueuePanel(QGroupBox):
 
         return False
 
-    def _on_table_drag_move(
-        self,
-        receiver: QWidget,
-        event: QDragEnterEvent | QDragMoveEvent | QDropEvent,
-    ) -> bool:
+    def _on_table_drag_move(self, receiver: QWidget, event: QDropEvent) -> bool:
+        """处理文件在表格上方拖动时的落点判定与遮罩提示。
+
+        Args:
+            receiver (QWidget): 接收该事件的控件。
+            event (QDropEvent): 拖动事件。
+
+        Returns:
+            bool: 事件已处理返回 True，否则返回 False。
+        """
         if self._is_active() or not xml_files_from_drop(event):
             return False
 
@@ -354,11 +455,16 @@ class QueuePanel(QGroupBox):
         event.acceptProposedAction()
         return True
 
-    def _on_table_drop(
-        self,
-        receiver: QWidget,
-        event: QDragEnterEvent | QDragMoveEvent | QDropEvent,
-    ) -> bool:
+    def _on_table_drop(self, receiver: QWidget, event: QDropEvent) -> bool:
+        """处理文件在表格上的松手释放事件并派发导入信号。
+
+        Args:
+            receiver (QWidget): 接收该事件的控件。
+            event (QDropEvent): 释放事件。
+
+        Returns:
+            bool: 成功派发导入信号返回 True，否则返回 False。
+        """
         self._table.clearSelection()
         self._table.unsetCursor()
         xml_files: list[Path] = xml_files_from_drop(event)
