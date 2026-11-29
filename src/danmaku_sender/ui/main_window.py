@@ -239,11 +239,11 @@ class MainWindow(QMainWindow):
         """初始化全局快捷键"""
         # Ctrl+N: 新建任务
         self._sc_new = QShortcut(QKeySequence.StandardKey.New, self)
-        self._sc_new.activated.connect(self.page_sender._add_to_queue)
+        self._sc_new.activated.connect(self.page_sender.new_task)
 
         # Ctrl+Enter: 启动队列
         self._sc_send = QShortcut(QKeySequence(Qt.Key.Key_Return | Qt.KeyboardModifier.ControlModifier), self)
-        self._sc_send.activated.connect(self.page_sender._start_queue)
+        self._sc_send.activated.connect(self.page_sender.start_queue)
 
         # Ctrl+,: 打开全局设置
         self._sc_settings = QShortcut(QKeySequence(Qt.Key.Key_Comma | Qt.KeyboardModifier.ControlModifier), self)

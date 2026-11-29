@@ -67,7 +67,7 @@ class TestUnsentExport:
 
         assert task_id in page._unsent_by_task
         assert [r['dm'].msg for r in page._unsent_by_task[task_id].records] == ["a", "b"]
-        assert page._btn_export_unsent.isEnabled()
+        assert page._queue_panel._btn_export_unsent.isEnabled()
 
     def test_completed_task_registers_unsent(self, page):
         """完成任务的未发出弹幕同样要能导出"""
@@ -78,7 +78,7 @@ class TestUnsentExport:
 
         assert task_id in page._unsent_by_task
         assert [r['dm'].msg for r in page._unsent_by_task[task_id].records] == ["a"]
-        assert page._btn_export_unsent.isEnabled()
+        assert page._queue_panel._btn_export_unsent.isEnabled()
 
     def test_clean_run_leaves_export_disabled(self, page):
         """全部发出时导出入口保持禁用"""
@@ -90,4 +90,4 @@ class TestUnsentExport:
         page._on_queue_task_completed(task_id, ctx)
 
         assert page._unsent_by_task == {}
-        assert not page._btn_export_unsent.isEnabled()
+        assert not page._queue_panel._btn_export_unsent.isEnabled()
